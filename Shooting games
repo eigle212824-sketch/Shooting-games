@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>星際射擊戰</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0f172a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+        }
+        canvas {
+            display: block;
+        }
+        #ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            color: white;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            justify-content: bween;
+        }
+        .menu-screen {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(15, 23, 42, 0.9);
+            padding: 2rem;
+            border-radius: 1rem;
+            border: 2px solid #38bdf8;
+            text-align: center;
+            pointer-events: auto;
+            min-width: 300px;
+        }
+        .btn {
+            background: #0ea5e9;
+            color: white;
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            margin-top: 1rem;
+            cursor: pointer;
+            border: none;
+            font-weight: bold;
+            transition: all 0.2s;
+        }
+        .btn:hover {
+            background: #0284c7;
+            transform: scale(1.05);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-overlay">
+        <div class="flex justify-between items-start pointer-events-none">
+            <div class="text-2xl font-bold text-sky-400">分數: <span id="score-val">0</span></div>
+            <div class="text-xl text-rose-400">生命: <span id="health-val">3</span></div>
+        </div>
+
+        <!-- 開始畫面 -->
+        <div id="start-screen" class="menu-screen">
+            <h1 class="text-4xl font-black mb-4 text-sky-400">星際射擊戰</h1>
+            <p class="mb-6 text-slate-300">移動滑鼠或手指來操控戰機<br>躲避敵人並摧毀它們！</p>
+            <button class="btn" onclick="startGame()">開始遊戲</button>
+        </div>
+
+        <!-- 結束畫面 -->
+        <div id="game-over-screen" class="menu-screen hidden">
+            <h2 class="text-3xl font-bold mb-2 text-rose-500">任務失敗</h2>
+            <p class="text-xl mb-4 text-slate-300">最終分數: <span id="final-score">0</span></p>
+            <button class="btn" onclick="startGame()">再次挑戰</button>
+        </div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score-val');
+        const healthEl = document.getElementById('health-val');
+        const startScreen = document.getElementById('start-screen');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const finalScoreEl = document.getElementById('final-score');
+
+        // 遊戲狀態
+        let gameActive = false;
+        let score = 0;
+        let health = 3;
+        let animationId;
+
+        // 實體容器
+        let player;
+        let bullets = [];
+        let enemies = [];
+        let particles = [];
+        let stars = [];
+
+        // 調整畫布大小
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            initStars();
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // 背景星空
+        function initStars() {
+            stars = [];
+            for (let i = 0; i < 100; i++) {
+                stars.push({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * canvas.height,
+                    size: Math.random() * 2,
+                    speed: Math.random() * 0.5 + 0.1
+                });
+            }
+        }
+
+        // 玩家物件
+        class Player {
+            constructor() {
+                this.x = canvas.width / 2;
+                this.y = canvas.height - 100;
+                this.size = 25;
+                this.targetX = this.x;
+                this.targetY = this.y;
+                this.color = '#38bdf8';
+                this.lastShot = 0;
+                this.shootDelay = 200; // 毫秒
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                
+                // 噴火效果
+                ctx.fillStyle = Math.random() > 0.5 ? '#f59e0b' : '#ef4444';
+                ctx.beginPath();
+                ctx.moveTo(-5, 15);
+                ctx.lineTo(5, 15);
+                ctx.lineTo(0, 25 + Math.random() * 10);
+                ctx.fill();
+
+                // 機身 (三角形)
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = this.color;
+                ctx.beginPath();
+                ctx.moveTo(0, -20);
+                ctx.lineTo(20, 15);
+                ctx.lineTo(-20, 15);
+                ctx.closePath();
+                ctx.fill();
+
+                // 駕駛艙
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.arc(0, 0, 5, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+            }
+
+            update() {
+                // 平滑跟隨滑鼠
+                this.x += (this.targetX - this.x) * 0.15;
+                this.y += (this.targetY - this.y) * 0.15;
+
+                // 邊界檢查
+                this.x = Math.max(this.size, Math.min(canvas.width - this.size, this.x));
+                this.y = Math.max(this.size, Math.min(canvas.height - this.size, this.y));
+
+                // 自動射擊
+                const now = Date.now();
+                if (now - this.lastShot > this.shootDelay) {
+                    this.shoot();
+                    this.lastShot = now;
+                }
+            }
+
+            shoot() {
+                bullets.push(new Bullet(this.x, this.y - 20));
+            }
+        }
+
+        // 子彈物件
+        class Bullet {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.speed = 8;
+                this.radius = 4;
+            }
+
+            draw() {
+                ctx.fillStyle = '#fde047';
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = '#fde047';
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+
+            update() {
+                this.y -= this.speed;
+            }
+        }
+
+        // 敵人物件
+        class Enemy {
+            constructor() {
+                this.size = Math.random() * 20 + 15;
+                this.x = Math.random() * (canvas.width - this.size * 2) + this.size;
+                this.y = -50;
+                this.speed = Math.random() * 2 + 1 + (score / 1000);
+                this.hp = Math.ceil(this.size / 10);
+                this.color = `hsl(${Math.random() * 40 + 0}, 70%, 50%)`; // 紅橙色系
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(Math.PI);
+                
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = this.color;
+                
+                // 敵機外型 (六角形或菱形)
+                ctx.beginPath();
+                ctx.moveTo(0, -this.size);
+                ctx.lineTo(this.size, 0);
+                ctx.lineTo(this.size/2, this.size);
+                ctx.lineTo(-this.size/2, this.size);
+                ctx.lineTo(-this.size, 0);
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.restore();
+            }
+
+            update() {
+                this.y += this.speed;
+            }
+        }
+
+        // 粒子特效
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.size = Math.random() * 3 + 1;
+                this.vx = (Math.random() - 0.5) * 8;
+                this.vy = (Math.random() - 0.5) * 8;
+                this.alpha = 1;
+            }
+
+            draw() {
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.alpha -= 0.02;
+            }
+        }
+
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 15; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+
+        // 滑鼠/觸控監聽
+        const updateInput = (e) => {
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            if (player) {
+                player.targetX = clientX;
+                player.targetY = clientY;
+            }
+        };
+
+        window.addEventListener('mousemove', updateInput);
+        window.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            updateInput(e);
+        }, { passive: false });
+
+        // 遊戲循環
+        function gameLoop() {
+            if (!gameActive) return;
+
+            // 清屏
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 繪製背景星空
+            stars.forEach(star => {
+                ctx.fillStyle = 'white';
+                ctx.beginPath();
+                ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+                ctx.fill();
+                star.y += star.speed;
+                if (star.y > canvas.height) star.y = 0;
+            });
+
+            // 更新與繪製玩家
+            player.update();
+            player.draw();
+
+            // 更新與繪製子彈
+            bullets = bullets.filter(b => b.y > -20);
+            bullets.forEach(b => {
+                b.update();
+                b.draw();
+            });
+
+            // 生成敵人
+            if (Math.random() < 0.03 + (score / 10000)) {
+                enemies.push(new Enemy());
+            }
+
+            // 更新與繪製敵人
+            enemies = enemies.filter(e => {
+                e.update();
+                e.draw();
+
+                // 檢查與子彈碰撞
+                bullets.forEach((b, bIdx) => {
+                    const dist = Math.hypot(e.x - b.x, e.y - b.y);
+                    if (dist < e.size + b.radius) {
+                        e.hp--;
+                        bullets.splice(bIdx, 1);
+                        if (e.hp <= 0) {
+                            score += 10;
+                            scoreEl.innerText = score;
+                            createExplosion(e.x, e.y, e.color);
+                        }
+                    }
+                });
+
+                // 檢查與玩家碰撞
+                const distPlayer = Math.hypot(e.x - player.x, e.y - player.y);
+                if (distPlayer < e.size + player.size - 10) {
+                    health--;
+                    healthEl.innerText = health;
+                    createExplosion(player.x, player.y, '#ffffff');
+                    if (health <= 0) endGame();
+                    return false; // 敵人消失
+                }
+
+                // 超出邊界移除
+                if (e.y > canvas.height + 50) return false;
+
+                return e.hp > 0;
+            });
+
+            // 處理粒子
+            particles = particles.filter(p => p.alpha > 0);
+            particles.forEach(p => {
+                p.update();
+                p.draw();
+            });
+
+            animationId = requestAnimationFrame(gameLoop);
+        }
+
+        function startGame() {
+            gameActive = true;
+            score = 0;
+            health = 3;
+            scoreEl.innerText = score;
+            healthEl.innerText = health;
+            bullets = [];
+            enemies = [];
+            particles = [];
+            
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            
+            player = new Player();
+            gameLoop();
+        }
+
+        function endGame() {
+            gameActive = false;
+            cancelAnimationFrame(animationId);
+            finalScoreEl.innerText = score;
+            gameOverScreen.classList.remove('hidden');
+        }
+
+    </script>
+</body>
+</html>
